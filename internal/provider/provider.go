@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/braintrustdata/terraform-provider-braintrust/internal/client"
 	"github.com/hashicorp/go-version"
@@ -34,8 +35,9 @@ type braintrustProvider struct {
 
 // braintrustProviderModel describes the provider data model.
 type braintrustProviderModel struct {
-	APIKey types.String `tfsdk:"api_key"`
-	APIURL types.String `tfsdk:"api_url"`
+	APIKey      types.String `tfsdk:"api_key"`
+	APIURL      types.String `tfsdk:"api_url"`
+	HTTPTimeout types.String `tfsdk:"http_timeout"`
 }
 
 // New returns a new provider factory function.
@@ -69,6 +71,11 @@ func (p *braintrustProvider) Schema(_ context.Context, _ provider.SchemaRequest,
 				Optional:            true,
 				Description:         "The base URL of the Braintrust API. Defaults to https://api.braintrust.dev. Can also be set via the BRAINTRUST_API_URL environment variable.",
 				MarkdownDescription: "The base URL of the Braintrust API. Defaults to `https://api.braintrust.dev`. Can also be set via the `BRAINTRUST_API_URL` environment variable.",
+			},
+			"http_timeout": schema.StringAttribute{
+				Optional:            true,
+				Description:         "Timeout for each HTTP request, including reading the response, as a positive Go duration (for example, 30s or 2m). Defaults to 30s. Can also be set via BRAINTRUST_HTTP_TIMEOUT; provider configuration takes precedence. Retries can make an operation take longer than this timeout.",
+				MarkdownDescription: "Timeout for each HTTP request, including reading the response, as a positive Go duration (for example, `30s` or `2m`). Defaults to `30s`. Can also be set via `BRAINTRUST_HTTP_TIMEOUT`; provider configuration takes precedence. Retries can make an operation take longer than this timeout.",
 			},
 		},
 	}
@@ -112,9 +119,27 @@ func (p *braintrustProvider) Configure(ctx context.Context, req provider.Configu
 		apiURL = config.APIURL.ValueString()
 	}
 
+	timeout := client.DefaultTimeout
+	timeoutValue := os.Getenv(client.EnvHTTPTimeout)
+	configuredTimeout := !config.HTTPTimeout.IsNull() && !config.HTTPTimeout.IsUnknown()
+	if configuredTimeout {
+		timeoutValue = config.HTTPTimeout.ValueString()
+	}
+	if timeoutValue != "" || configuredTimeout {
+		var err error
+		timeout, err = time.ParseDuration(timeoutValue)
+		if err != nil || timeout <= 0 {
+			resp.Diagnostics.AddError(
+				"Invalid HTTP Timeout",
+				"http_timeout or "+client.EnvHTTPTimeout+" must be a positive Go duration, such as \"30s\" or \"2m\".",
+			)
+			return
+		}
+	}
+
 	// Create the API client.
 	userAgent := "terraform-provider-braintrust/" + p.version
-	c, err := client.NewClient(apiURL, apiKey, userAgent)
+	c, err := client.NewClient(apiURL, apiKey, userAgent, client.WithTimeout(timeout))
 	if err != nil {
 		resp.Diagnostics.AddError(
 			"Unable to Create Braintrust API Client",

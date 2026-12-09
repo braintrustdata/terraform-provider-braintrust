@@ -37,6 +37,7 @@ func testAccPreCheck(t *testing.T) {
 func TestProviderConfigureTerraformVersion(t *testing.T) {
 	t.Setenv(client.EnvAPIKey, "")
 	t.Setenv(client.EnvAPIURL, "")
+	t.Setenv(client.EnvHTTPTimeout, "")
 	var requests atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -52,8 +53,9 @@ func TestProviderConfigureTerraformVersion(t *testing.T) {
 		return tfsdk.Config{
 			Schema: schemaResponse.Schema,
 			Raw: tftypes.NewValue(schemaResponse.Schema.Type().TerraformType(ctx), map[string]tftypes.Value{
-				"api_key": tftypes.NewValue(tftypes.String, key),
-				"api_url": tftypes.NewValue(tftypes.String, server.URL),
+				"api_key":      tftypes.NewValue(tftypes.String, key),
+				"api_url":      tftypes.NewValue(tftypes.String, server.URL),
+				"http_timeout": tftypes.NewValue(tftypes.String, nil),
 			}),
 		}
 	}
