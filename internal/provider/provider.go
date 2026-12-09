@@ -76,15 +76,9 @@ func (p *braintrustProvider) Schema(_ context.Context, _ provider.SchemaRequest,
 
 // Configure prepares a Braintrust API client for data sources and resources.
 func (p *braintrustProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
-	terraformVersion, err := version.NewSemver(req.TerraformVersion)
-	if err != nil {
-		resp.Diagnostics.AddError(
-			"Invalid Terraform Version",
-			fmt.Sprintf("The Braintrust provider requires Terraform %s or later, but received an invalid or unknown Terraform version %q. Run this provider with Terraform %s or later.", minimumTerraformVersion, req.TerraformVersion, minimumTerraformVersion),
-		)
-		return
-	}
-	if terraformVersion.LessThan(minimumTerraformVersion) {
+	// Embedded consumers such as upjet may send a non-version identifier.
+	// Enforce the minimum only when the caller supplies a parseable version.
+	if terraformVersion, err := version.NewSemver(req.TerraformVersion); err == nil && terraformVersion.LessThan(minimumTerraformVersion) {
 		resp.Diagnostics.AddError(
 			"Unsupported Terraform Version",
 			fmt.Sprintf("The Braintrust provider requires Terraform %s or later, but Terraform %q is running. Upgrade Terraform to %s or later.", minimumTerraformVersion, req.TerraformVersion, minimumTerraformVersion),
