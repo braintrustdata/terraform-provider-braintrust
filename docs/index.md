@@ -74,3 +74,4 @@ If you already have a Braintrust organization, the [`braintrust-terraforming` CL
 
 - `api_key` (String, Sensitive) The API key for authenticating with the Braintrust API. Can also be set via the `BRAINTRUST_API_KEY` environment variable.
 - `api_url` (String) The base URL of the Braintrust API. Defaults to `https://api.braintrust.dev`. Can also be set via the `BRAINTRUST_API_URL` environment variable.
+- `http_timeout` (String) Timeout for each HTTP request, including reading the response, as a positive Go duration (for example, `30s` or `2m`). Defaults to `30s`. Can also be set via `BRAINTRUST_HTTP_TIMEOUT`; provider configuration takes precedence. Retries can make an operation take longer than this timeout.

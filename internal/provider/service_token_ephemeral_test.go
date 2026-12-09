@@ -52,6 +52,7 @@ func openEphemeralTestTokenWithContext(ctx context.Context, t *testing.T, r ephe
 }
 
 func TestEphemeralServiceTokenConfiguredOpenPreservesInputs(t *testing.T) {
+	t.Setenv(client.EnvHTTPTimeout, "")
 	for _, lifetime := range []types.Int64{types.Int64Value(3600), types.Int64Null()} {
 		t.Run(fmt.Sprint(lifetime), func(t *testing.T) {
 			posts, lists := 0, 0
@@ -96,8 +97,9 @@ func TestEphemeralServiceTokenConfiguredOpenPreservesInputs(t *testing.T) {
 			p.Configure(ctx, frameworkprovider.ConfigureRequest{TerraformVersion: "1.11.1", Config: tfsdk.Config{
 				Schema: providerSchema.Schema,
 				Raw: tftypes.NewValue(providerSchema.Schema.Type().TerraformType(ctx), map[string]tftypes.Value{
-					"api_key": tftypes.NewValue(tftypes.String, "fixture-owner"),
-					"api_url": tftypes.NewValue(tftypes.String, server.URL),
+					"api_key":      tftypes.NewValue(tftypes.String, "fixture-owner"),
+					"api_url":      tftypes.NewValue(tftypes.String, server.URL),
+					"http_timeout": tftypes.NewValue(tftypes.String, nil),
 				}),
 			}}, &configured)
 			if configured.Diagnostics.HasError() {

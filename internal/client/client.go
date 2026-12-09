@@ -14,8 +14,10 @@ const (
 	// DefaultBaseURL is the default Braintrust API base URL.
 	DefaultBaseURL = "https://api.braintrust.dev"
 
+	// DefaultTimeout bounds each HTTP request, including reading its response.
+	DefaultTimeout = 30 * time.Second
+
 	defaultUserAgent = "terraform-provider-braintrust"
-	defaultTimeout   = 30 * time.Second
 	maxRetries       = 3
 
 	// maxResponseBodySize limits response body reads to 10 MB to prevent OOM
@@ -30,6 +32,9 @@ const (
 
 	// EnvAPIURL is the environment variable name for the Braintrust API URL.
 	EnvAPIURL = "BRAINTRUST_API_URL"
+
+	// EnvHTTPTimeout is the provider's HTTP request timeout environment variable.
+	EnvHTTPTimeout = "BRAINTRUST_HTTP_TIMEOUT"
 )
 
 // retriableStatusCodes are HTTP status codes that should trigger a retry.
@@ -50,8 +55,18 @@ type Client struct {
 	baseURL string
 }
 
+// ClientOption configures the HTTP client before it is used.
+type ClientOption func(*http.Client)
+
+// WithTimeout sets the timeout for each HTTP request, including reading its response.
+func WithTimeout(timeout time.Duration) ClientOption {
+	return func(c *http.Client) {
+		c.Timeout = timeout
+	}
+}
+
 // NewClient creates a new Braintrust API client.
-func NewClient(baseURL, apiKey, userAgent string) (*Client, error) {
+func NewClient(baseURL, apiKey, userAgent string, options ...ClientOption) (*Client, error) {
 	if apiKey == "" {
 		return nil, fmt.Errorf("api_key is required")
 	}
@@ -64,8 +79,13 @@ func NewClient(baseURL, apiKey, userAgent string) (*Client, error) {
 		userAgent = defaultUserAgent
 	}
 
+	httpClient := &http.Client{Timeout: DefaultTimeout}
+	for _, option := range options {
+		option(httpClient)
+	}
+
 	api, err := openapi.NewClientWithResponses(baseURL, openapi.WithHTTPClient(&doer{
-		httpClient: &http.Client{Timeout: defaultTimeout},
+		httpClient: httpClient,
 		apiKey:     apiKey,
 		userAgent:  userAgent,
 	}))

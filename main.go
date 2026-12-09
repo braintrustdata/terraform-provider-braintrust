@@ -5,7 +5,7 @@ import (
 	"flag"
 	"log"
 
-	"github.com/braintrustdata/terraform-provider-braintrust/internal/provider"
+	"github.com/braintrustdata/terraform-provider-braintrust/provider"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 )
 
