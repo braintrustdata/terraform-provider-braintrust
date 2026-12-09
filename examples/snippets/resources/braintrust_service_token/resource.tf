@@ -18,6 +18,8 @@ resource "braintrust_service_account" "ci" {
   name = "ci-pipeline"
 }
 
+# This resource stores the raw key in Terraform state. To keep token data out
+# of plans and state, use an ephemeral "braintrust_service_token" block instead.
 # Create a service token for programmatic API access. Tokens cannot be
 # changed in place; to rotate one, replace it with
 # `terraform apply -replace=braintrust_service_token.ci`.
@@ -27,8 +29,8 @@ resource "braintrust_service_token" "ci" {
   service_account_id = braintrust_service_account.ci.id
 }
 
-# The raw token is only available at creation time.
-# Store it securely (e.g. in a secrets manager).
+# The API returns the raw token only at creation; this resource retains it in state.
+# sensitive = true redacts normal CLI output, but does not prevent state storage.
 output "ci_token" {
   value     = braintrust_service_token.ci.key
   sensitive = true

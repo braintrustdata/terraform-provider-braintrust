@@ -9,6 +9,8 @@ description: |-
 
 Generates a Braintrust service token without storing its data in Terraform plan or state files.
 
+**Token data, including the raw `key`, is never stored in Terraform plans or state.** Use an `ephemeral "braintrust_service_token"` block for this behavior. The similarly named [`resource "braintrust_service_token"`](../resources/service_token.md) stores the raw key in state, even when marked `sensitive`.
+
 **Ephemeral describes the Terraform data, not the remote token lifetime.** The provider does not revoke the token when Terraform closes the ephemeral resource or destroys the configuration, and does not automatically rotate it. Callers own durable delivery, store lookup, rotation, expiration, and revocation. The raw `key` is returned only at creation and cannot be recovered from the API.
 
 **Set `nonce = timestamp()` (or `uuid()`) so planning does not mint a token.** Terraform opens ephemeral resources during plan when every input is known; those functions are unknown until apply, which defers Open. A literal `nonce` mints a token on every plan. Each Open creates a new token, so use a unique name within the service account. Existing same-name tokens are rejected, never adopted.
