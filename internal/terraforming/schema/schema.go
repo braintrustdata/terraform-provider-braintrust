@@ -6,7 +6,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/braintrustdata/terraform-provider-braintrust/internal/provider"
+	"github.com/braintrustdata/terraform-provider-braintrust/provider"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	tfprovider "github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
