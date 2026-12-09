@@ -38,12 +38,15 @@ func (r *serviceTokenResource) Metadata(_ context.Context, req resource.Metadata
 func (r *serviceTokenResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Version:     0,
-		Description: "Manages a Braintrust service token.",
-		MarkdownDescription: "Manages a Braintrust service token.\n\n" +
+		Description: "Manages a Braintrust service token and stores its raw key in Terraform state.",
+		MarkdownDescription: "Manages a Braintrust service token and stores its raw key in Terraform state.\n\n" +
+			"**Want to keep tokens out of Terraform state?** Use the [`braintrust_service_token` ephemeral resource](../ephemeral-resources/service_token.md) instead. " +
+			"An `ephemeral \"braintrust_service_token\"` block keeps the token data out of Terraform plans and state; " +
+			"the `resource \"braintrust_service_token\"` block documented on this page persists the raw key in state.\n\n" +
 			"Service tokens are scoped to a service account and are used for programmatic API access.\n\n" +
 			"Creation requires an organization-owner service token. If the caller token expires, set `expires_in_seconds` below its remaining lifetime.\n\n" +
-			"**Important:** The raw token (`key`) is only exposed at creation time and stored in Terraform state. " +
-			"It cannot be retrieved again from the API. Treat the Terraform state as sensitive.\n\n" +
+			"**Important:** The API returns the raw token (`key`) only at creation time; this resource retains it in Terraform state. " +
+			"Marking the key or an output as `sensitive` redacts it from normal CLI output but does not prevent state storage. Treat the Terraform state as sensitive.\n\n" +
 			"Service tokens are **immutable** — any attribute change requires destroying and recreating the token. " +
 			"Import is not supported because the raw key cannot be recovered. Give each Terraform-managed token a unique name within its service account. " +
 			"If a create response is lost, the provider records any newly discovered token ID as tainted state; the next apply revokes it before recreating the token.",
@@ -80,7 +83,7 @@ func (r *serviceTokenResource) Schema(_ context.Context, _ resource.SchemaReques
 			"key": schema.StringAttribute{
 				Computed:    true,
 				Sensitive:   true,
-				Description: "The raw service token. Only exposed at creation time and stored in Terraform state.",
+				Description: "The raw service token. Returned by the API only at creation and retained in Terraform state. Sensitive marking does not prevent state storage; use the ephemeral resource to keep the key out of state.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
