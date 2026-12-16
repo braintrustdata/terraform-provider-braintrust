@@ -39,7 +39,6 @@ func runGenImport(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	blocks = importableBlocks(blocks)
 	// The API never returns these values. Adoption must not plan a secret
 	// rotation merely because recreation output contains placeholder variables.
 	for i := range blocks {
