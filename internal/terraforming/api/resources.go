@@ -160,13 +160,9 @@ func (c *Client) GetACL(ctx context.Context, id string) (*openapi.Acl, error) {
 // endpoints, /v1/env_var rejects limit and cursor parameters; its response
 // contains the full set for the requested scope.
 func (c *Client) ListEnvVars(ctx context.Context, objectType, objectID string) ([]EnvVar, error) {
-	params := &openapi.GetEnvVarParams{}
-	if objectType != "" {
-		t := openapi.EnvVarObjectType(objectType)
-		params.ObjectType = &t
-	}
-	if objectID != "" {
-		params.ObjectId = &objectID
+	params := &openapi.GetEnvVarParams{
+		ObjectType: openapi.EnvVarObjectTypeParameter(objectType),
+		ObjectId:   objectID,
 	}
 	resp, err := c.sdk.API.GetEnvVarWithResponse(ctx, params)
 	if err != nil {

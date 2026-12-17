@@ -136,6 +136,10 @@ func (r *envVarResource) Create(ctx context.Context, req resource.CreateRequest,
 		return
 	}
 	envVarWriteOnly.validate(config.Value, plan.ValueVersion, &resp.Diagnostics)
+	if config.Value.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("value"), "Missing Environment Variable Value",
+			"value must be configured when creating an environment variable. Import an existing variable to manage it without supplying a value.")
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -159,7 +163,7 @@ func (r *envVarResource) Create(ctx context.Context, req resource.CreateRequest,
 		ObjectType: openapi.PutEnvVarJSONBodyObjectType(plan.ObjectType.ValueString()),
 		ObjectId:   objectID,
 		Name:       plan.Name.ValueString(),
-		Value:      tfStringToNullable(config.Value),
+		Value:      config.Value.ValueString(),
 		SecretType: tfStringToNullable(plan.SecretType),
 	}
 	planned := plan.Metadata
