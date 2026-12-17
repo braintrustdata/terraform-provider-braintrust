@@ -8,7 +8,7 @@ description: |-
   Service tokens are scoped to a service account and are used for programmatic API access.
   Creation requires an organization-owner service token. If the caller token expires, set expires_in_seconds below its remaining lifetime.
   Important: The API returns the raw token (key) only at creation time; this resource retains it in Terraform state. Marking the key or an output as sensitive redacts it from normal CLI output but does not prevent state storage. Treat the Terraform state as sensitive.
-  Service tokens are immutable — any attribute change requires destroying and recreating the token. Import is not supported because the raw key cannot be recovered. Give each Terraform-managed token a unique name within its service account. If a create response is lost, the provider records any newly discovered token ID as tainted state; the next apply revokes it before recreating the token.
+  Service tokens are immutable — any attribute change requires destroying and recreating the token. Existing tokens can be imported by ID without rotating them. Import adopts the token's metadata and lifecycle, but key remains null because the raw key cannot be recovered. Omit expires_in_seconds when importing: the original creation-time lifetime cannot be recovered; expires_at reflects the existing expiration. Setting or changing the lifetime requires replacement. Destroying an imported token revokes it. Give each Terraform-managed token a unique name within its service account. If a create response is lost, the provider records any newly discovered token ID as tainted state; the next apply revokes it before recreating the token.
 ---
 
 # braintrust_service_token (Resource)
@@ -23,7 +23,7 @@ Creation requires an organization-owner service token. If the caller token expir
 
 **Important:** The API returns the raw token (`key`) only at creation time; this resource retains it in Terraform state. Marking the key or an output as `sensitive` redacts it from normal CLI output but does not prevent state storage. Treat the Terraform state as sensitive.
 
-Service tokens are **immutable** — any attribute change requires destroying and recreating the token. Import is not supported because the raw key cannot be recovered. Give each Terraform-managed token a unique name within its service account. If a create response is lost, the provider records any newly discovered token ID as tainted state; the next apply revokes it before recreating the token.
+Service tokens are **immutable** — any attribute change requires destroying and recreating the token. Existing tokens can be imported by ID without rotating them. Import adopts the token's metadata and lifecycle, but `key` remains null because the raw key cannot be recovered. Omit `expires_in_seconds` when importing: the original creation-time lifetime cannot be recovered; `expires_at` reflects the existing expiration. Setting or changing the lifetime requires replacement. Destroying an imported token revokes it. Give each Terraform-managed token a unique name within its service account. If a create response is lost, the provider records any newly discovered token ID as tainted state; the next apply revokes it before recreating the token.
 
 ## Example Usage
 
@@ -84,7 +84,7 @@ output "ci_token" {
 - `created` (String) Date of service token creation.
 - `expires_at` (String) Timestamp when the token expires, if configured.
 - `id` (String) Unique identifier for the service token (UUID).
-- `key` (String, Sensitive) The raw service token. Returned by the API only at creation and retained in Terraform state. Sensitive marking does not prevent state storage; use the ephemeral resource to keep the key out of state.
+- `key` (String, Sensitive) The raw service token. Returned by the API only at creation and retained in Terraform state; null for imported tokens. Sensitive marking does not prevent state storage; use the ephemeral resource to keep the key out of state.
 - `org_id` (String) Unique identifier for the organization.
 - `preview_name` (String) A preview/masked version of the token name.
 - `service_account_email` (String) The service account email (not routable).

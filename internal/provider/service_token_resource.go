@@ -6,6 +6,7 @@ import (
 	"github.com/braintrustdata/braintrust-sdk-go/openapi"
 	"github.com/braintrustdata/terraform-provider-braintrust/internal/client"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
@@ -18,8 +19,9 @@ import (
 )
 
 var (
-	_ resource.Resource              = &serviceTokenResource{}
-	_ resource.ResourceWithConfigure = &serviceTokenResource{}
+	_ resource.Resource                = &serviceTokenResource{}
+	_ resource.ResourceWithConfigure   = &serviceTokenResource{}
+	_ resource.ResourceWithImportState = &serviceTokenResource{}
 )
 
 // NewServiceTokenResource returns a new service token resource.
@@ -48,7 +50,9 @@ func (r *serviceTokenResource) Schema(_ context.Context, _ resource.SchemaReques
 			"**Important:** The API returns the raw token (`key`) only at creation time; this resource retains it in Terraform state. " +
 			"Marking the key or an output as `sensitive` redacts it from normal CLI output but does not prevent state storage. Treat the Terraform state as sensitive.\n\n" +
 			"Service tokens are **immutable** — any attribute change requires destroying and recreating the token. " +
-			"Import is not supported because the raw key cannot be recovered. Give each Terraform-managed token a unique name within its service account. " +
+			"Existing tokens can be imported by ID without rotating them. Import adopts the token's metadata and lifecycle, but `key` remains null because the raw key cannot be recovered. " +
+			"Omit `expires_in_seconds` when importing: the original creation-time lifetime cannot be recovered; `expires_at` reflects the existing expiration. Setting or changing the lifetime requires replacement. " +
+			"Destroying an imported token revokes it. Give each Terraform-managed token a unique name within its service account. " +
 			"If a create response is lost, the provider records any newly discovered token ID as tainted state; the next apply revokes it before recreating the token.",
 		Attributes: map[string]schema.Attribute{
 			"id":                    computedStringAttribute("Unique identifier for the service token (UUID)."),
@@ -83,13 +87,17 @@ func (r *serviceTokenResource) Schema(_ context.Context, _ resource.SchemaReques
 			"key": schema.StringAttribute{
 				Computed:    true,
 				Sensitive:   true,
-				Description: "The raw service token. Returned by the API only at creation and retained in Terraform state. Sensitive marking does not prevent state storage; use the ephemeral resource to keep the key out of state.",
+				Description: "The raw service token. Returned by the API only at creation and retained in Terraform state; null for imported tokens. Sensitive marking does not prevent state storage; use the ephemeral resource to keep the key out of state.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 		},
 	}
+}
+
+func (r *serviceTokenResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
 func (r *serviceTokenResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {

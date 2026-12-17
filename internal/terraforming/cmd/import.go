@@ -39,7 +39,6 @@ func runImport(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	blocks = importableBlocks(blocks)
 
 	writer := hcl.NewWriter(registry)
 	output, shouldClose, err := getOutput()

@@ -126,7 +126,7 @@ var scenarios = []scenario{
 		r.failIfNot(r.has("braintrust_project_group_membership") && r.has(projectGroup+"/"+project) && !r.has("member_projects"), "membership adoption is incomplete or double-managed")
 	}},
 	{name: "service_token_import", command: "genimport", types: "braintrust_service_token", plan: true, check: func(r *result) {
-		r.failIf(r.has(`resource "`) || r.has("import {") || !r.reported("omitted 1"), "unsupported import was not explicitly omitted")
+		r.failIfNot(strings.Contains(r.tfStdout, "Plan: 1 to import, 0 to add, 0 to change, 0 to destroy."), "service token adoption would replace or modify the token")
 	}},
 	{name: "denied_acl_discovery", command: "generate", types: "braintrust_project,braintrust_acl", flags: []string{"--no-linked-resources"}, wantFail: true, setup: func(a *fakeAPI) {
 		a.denyACLs = true
