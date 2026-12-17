@@ -182,6 +182,103 @@ func TestEnvMetadataLifecycle(t *testing.T) {
 	}
 }
 
+func TestEnvVarCreateValue(t *testing.T) {
+	const id = "00000000-0000-0000-0000-000000000001"
+	const objectID = "00000000-0000-0000-0000-000000000002"
+	for _, tc := range []struct {
+		name    string
+		value   types.String
+		version types.Int64
+		wantErr string
+	}{
+		{"omitted", types.StringNull(), types.Int64Null(), "Missing Environment Variable Value"},
+		{"null_with_version", types.StringNull(), types.Int64Value(1), "Missing Environment Variable Value"},
+		{"unknown", types.StringUnknown(), types.Int64Value(1), "Unknown Write-Only Input"},
+		{"missing_version", types.StringValue("fixture-secret"), types.Int64Null(), "Missing Write-Only Version"},
+		{"empty", types.StringValue(""), types.Int64Value(1), ""},
+		{"configured", types.StringValue("fixture-secret"), types.Int64Value(1), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			want, err := json.Marshal(tc.value.ValueString())
+			if err != nil {
+				t.Fatal(err)
+			}
+			writes := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case req.Method == http.MethodPut && req.URL.Path == "/v1/env_var":
+					writes++
+					var body map[string]json.RawMessage
+					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
+						t.Error(err)
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					if string(body["value"]) != string(want) {
+						t.Error("create did not send the configured string value")
+					}
+				case req.Method == http.MethodGet && req.URL.Path == "/v1/env_var/"+id:
+				default:
+					t.Errorf("unexpected request: %s %s", req.Method, req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%q,"object_id":%q,"object_type":"project","name":"key"}`, id, objectID)
+			}))
+			defer server.Close()
+			c, err := client.NewClient(server.URL, "fixture", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := &envVarResource{client: c}
+			var schemaResp resource.SchemaResponse
+			r.Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+			plan := tfsdk.State{Schema: schemaResp.Schema}
+			model := envVarModel{
+				ObjectType: types.StringValue("project"), ObjectID: types.StringValue(objectID),
+				Name: types.StringValue("key"), ValueVersion: tc.version,
+			}
+			if diags := plan.Set(ctx, model); diags.HasError() {
+				t.Fatal(diags)
+			}
+			config := tfsdk.State{Schema: schemaResp.Schema}
+			model.Value = tc.value
+			if diags := config.Set(ctx, model); diags.HasError() {
+				t.Fatal(diags)
+			}
+			resp := resource.CreateResponse{State: tfsdk.State{Schema: schemaResp.Schema}}
+			r.Create(ctx, resource.CreateRequest{
+				Plan:   tfsdk.Plan{Schema: schemaResp.Schema, Raw: plan.Raw},
+				Config: tfsdk.Config{Schema: schemaResp.Schema, Raw: config.Raw},
+			}, &resp)
+			if tc.wantErr != "" {
+				if !resp.Diagnostics.HasError() || !strings.Contains(fmt.Sprint(resp.Diagnostics), tc.wantErr) {
+					t.Fatalf("expected %q diagnostic, got %v", tc.wantErr, resp.Diagnostics)
+				}
+				if writes != 0 {
+					t.Fatal("invalid create wrote to the API")
+				}
+				return
+			}
+			if resp.Diagnostics.HasError() {
+				t.Fatal(resp.Diagnostics)
+			}
+			if writes != 1 {
+				t.Fatalf("create writes = %d, want 1", writes)
+			}
+			var state envVarModel
+			if diags := resp.State.Get(ctx, &state); diags.HasError() {
+				t.Fatal(diags)
+			}
+			if !state.Value.IsNull() || !state.ValueVersion.Equal(tc.version) || state.ID.ValueString() != id {
+				t.Fatal("create retained plaintext or lost identity/version")
+			}
+		})
+	}
+}
+
 func TestEnvMetadataValidation(t *testing.T) {
 	ctx := context.Background()
 	r := &envVarResource{}
@@ -190,7 +287,10 @@ func TestEnvMetadataValidation(t *testing.T) {
 	for _, invalid := range []string{`[]`, `null`, `"secret-must-not-leak"`, `123`, `{"secret-must-not-leak":`} {
 		t.Run(invalid, func(t *testing.T) {
 			state := tfsdk.State{Schema: schemaResp.Schema}
-			if diags := state.Set(ctx, envVarModel{Metadata: types.StringValue(invalid)}); diags.HasError() {
+			if diags := state.Set(ctx, envVarModel{
+				Metadata: types.StringValue(invalid),
+				Value:    types.StringValue("fixture-secret"), ValueVersion: types.Int64Value(1),
+			}); diags.HasError() {
 				t.Fatal(diags)
 			}
 			plan := tfsdk.Plan{Schema: schemaResp.Schema, Raw: state.Raw}
