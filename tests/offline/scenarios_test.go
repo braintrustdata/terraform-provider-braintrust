@@ -19,6 +19,11 @@ var scenarios = []scenario{
 		r.failIfNot(r.has("export_config") && r.has("aws_iam_credentials") &&
 			r.matches(`external_id\s*=\s*"fixture-external-id"`) &&
 			r.matches(`btql_query\s*=\s*"SELECT \* FROM project_logs"`), "required S3 export fields omitted")
+		r.failIf(r.has("start_xact_id"), "existing export was given a new starting cursor")
+	}},
+	{name: "export_automation_import", command: "genimport", types: "braintrust_project_automation", plan: true, setup: setupExportAutomation, check: func(r *result) {
+		r.failIf(r.has("start_xact_id"), "import inferred a creation-only export cursor")
+		r.failIfNot(strings.Contains(r.tfStdout, "Plan: 1 to import, 0 to add, 0 to change, 0 to destroy."), "export automation import would change the existing configuration")
 	}},
 	{name: "unknown_automation_config", command: "generate", types: "braintrust_project,braintrust_project_automation", setup: func(a *fakeAPI) {
 		a.fixtures["/v1/project_automation"][0]["config"] = obj{"event_type": "future_event", "new_setting": true}

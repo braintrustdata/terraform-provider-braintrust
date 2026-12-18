@@ -155,6 +155,7 @@ Optional:
 
 - `batch_size` (Number) Number of rows to export in each batch.
 - `btql_query` (String) The BTQL query to export. Required when `export_type` is `btql_query`.
+- `start_xact_id` (String) Initial export transaction ID, as a non-negative decimal string. Set to "0" to export all available history, then continue exporting new data. Requires Brainstore-backed exports. Omit to keep the API's default starting behavior. Applied only during creation; changing this value replaces the automation and may re-export data. Import leaves this unset because the original starting position cannot be recovered.
 
 <a id="nestedatt--export_config--aws_iam_credentials"></a>
 ### Nested Schema for `export_config.aws_iam_credentials`

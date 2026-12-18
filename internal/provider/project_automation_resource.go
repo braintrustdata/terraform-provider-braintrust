@@ -190,6 +190,20 @@ func (r *projectAutomationResource) Schema(_ context.Context, _ resource.SchemaR
 						Optional:    true,
 						Description: "Number of rows to export in each batch.",
 					},
+					"start_xact_id": schema.StringAttribute{
+						Optional: true,
+						Description: "Initial export transaction ID, as a non-negative decimal string. " +
+							"Set to \"0\" to export all available history, then continue exporting new data. " +
+							"Requires Brainstore-backed exports. Omit to keep the API's default starting behavior. " +
+							"Applied only during creation; changing this value replaces the automation and may re-export data. " +
+							"Import leaves this unset because the original starting position cannot be recovered.",
+						Validators: []validator.String{
+							exportStartXactIDValidator{},
+						},
+						PlanModifiers: []planmodifier.String{
+							stringplanmodifier.RequiresReplace(),
+						},
+					},
 					"aws_iam_credentials": schema.SingleNestedAttribute{
 						Required:    true,
 						Description: "AWS IAM role credentials for cross-account S3 access. The API requires these for S3 exports.",
@@ -309,6 +323,19 @@ func (r *projectAutomationResource) Create(ctx context.Context, req resource.Cre
 	if err != nil {
 		resp.Diagnostics.AddError("Error Creating Project Automation", err.Error())
 		return
+	}
+
+	if plan.ExportConfig != nil && !plan.ExportConfig.StartXactID.IsNull() {
+		if err := r.client.ResetAutomationCursors(ctx, created.Value.Id.String(), plan.ProjectID.ValueString(), plan.ExportConfig.StartXactID.ValueString()); err != nil {
+			// Keep the created ID even when initialization may have committed.
+			// Terraform can then replace the failed creation without orphaning it.
+			mapProjectAutomationToModel(ctx, created, &plan)
+			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+			resp.Diagnostics.AddError("Error Initializing Export Cursor",
+				"Automation was created (ID: "+created.Value.Id.String()+") but its starting cursor could not be confirmed: "+err.Error()+
+					". The automation remains tracked in Terraform state; inspect its export progress before retrying, as data may already have been exported.")
+			return
+		}
 	}
 
 	// Read back to ensure state is consistent.
