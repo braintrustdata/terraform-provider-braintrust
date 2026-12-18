@@ -20,6 +20,7 @@ type projectAutomationModel struct {
 	UserID                  types.String                  `tfsdk:"user_id"`
 	Created                 types.String                  `tfsdk:"created"`
 	ConfigJSON              types.String                  `tfsdk:"config_json"`
+	StartXactID             types.String                  `tfsdk:"start_xact_id"`
 	LogsConfig              *logsConfigModel              `tfsdk:"logs_config"`
 	ExportConfig            *exportConfigModel            `tfsdk:"export_config"`
 	RetentionConfig         *retentionConfigModel         `tfsdk:"retention_config"`
@@ -40,7 +41,6 @@ type exportConfigModel struct {
 	Format            types.String            `tfsdk:"format"`
 	IntervalSeconds   types.Int64             `tfsdk:"interval_seconds"`
 	BatchSize         types.Int64             `tfsdk:"batch_size"`
-	StartXactID       types.String            `tfsdk:"start_xact_id"`
 	AWSIAMCredentials *awsIAMCredentialsModel `tfsdk:"aws_iam_credentials"`
 }
 
@@ -235,8 +235,6 @@ func parseConfigToModel(raw json.RawMessage, model *projectAutomationModel) erro
 		return fmt.Errorf("failed to parse config event_type: %w", err)
 	}
 
-	// The initial export cursor is a creation input, not remote configuration.
-	previousExport := model.ExportConfig
 	// Reset all config blocks.
 	model.LogsConfig = nil
 	model.ExportConfig = nil
@@ -259,13 +257,7 @@ func parseConfigToModel(raw json.RawMessage, model *projectAutomationModel) erro
 	case "logs":
 		return parseLogsConfig(raw, model)
 	case "btql_export":
-		if err := parseExportConfig(raw, model); err != nil {
-			return err
-		}
-		if previousExport != nil {
-			model.ExportConfig.StartXactID = previousExport.StartXactID
-		}
-		return nil
+		return parseExportConfig(raw, model)
 	case "retention":
 		return parseRetentionConfig(raw, model)
 	case "environment_update":
@@ -328,7 +320,6 @@ func parseExportConfig(raw json.RawMessage, model *projectAutomationModel) error
 		IntervalSeconds: types.Int64Value(cfg.IntervalSeconds),
 		BtqlQuery:       types.StringNull(),
 		BatchSize:       types.Int64Null(),
-		StartXactID:     types.StringNull(),
 	}
 
 	if exportDef.BtqlQuery != nil {

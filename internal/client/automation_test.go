@@ -55,7 +55,7 @@ func TestResetAutomationCursorsRequest(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := c.ResetAutomationCursors(context.Background(), "automation-id", "project-id", cursor); err != nil {
+				if err := c.ResetAutomationCursors(context.Background(), "automation-id", "project_logs:project-id", cursor); err != nil {
 					t.Fatal(err)
 				}
 				if got := requests.Load(); got != 1 {
@@ -99,7 +99,7 @@ func TestResetAutomationCursorsInvalidSuccessIsUncertain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = c.ResetAutomationCursors(context.Background(), "automation-id", "project-id", "0")
+			err = c.ResetAutomationCursors(context.Background(), "automation-id", "project_logs:project-id", "0")
 			if !IsUncertainWriteError(err) || requests.Load() != 1 {
 				t.Fatalf("want one uncertain write; got requests=%d error=%v", requests.Load(), err)
 			}
@@ -133,7 +133,7 @@ func TestResetAutomationCursorsHTTPFailures(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = c.ResetAutomationCursors(context.Background(), "automation-id", "project-id", "0")
+			err = c.ResetAutomationCursors(context.Background(), "automation-id", "project_logs:project-id", "0")
 			if err == nil || requests.Load() != 1 {
 				t.Fatalf("want one failed write; got requests=%d error=%v", requests.Load(), err)
 			}
@@ -175,7 +175,7 @@ func TestResetAutomationCursorsDroppedResponseIsUncertain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.ResetAutomationCursors(context.Background(), "automation-id", "project-id", "0")
+	err = c.ResetAutomationCursors(context.Background(), "automation-id", "project_logs:project-id", "0")
 	if !IsUncertainWriteError(err) || requests.Load() != 1 {
 		t.Fatalf("want one uncertain write; got requests=%d error=%v", requests.Load(), err)
 	}
@@ -201,7 +201,7 @@ func TestResetAutomationCursorsResponseTimeoutIsUncertain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = c.ResetAutomationCursors(context.Background(), "automation-id", "project-id", "0")
+	err = c.ResetAutomationCursors(context.Background(), "automation-id", "project_logs:project-id", "0")
 	if !IsUncertainWriteError(err) || !errors.Is(err, context.DeadlineExceeded) || requests.Load() != 1 {
 		t.Fatalf("want one uncertain timed-out write; got requests=%d error=%v", requests.Load(), err)
 	}
@@ -233,9 +233,53 @@ func TestResetAutomationCursorsCancellation(t *testing.T) {
 				cancel()
 				wantRequests = 0
 			}
-			err = c.ResetAutomationCursors(ctx, "automation-id", "project-id", "0")
+			err = c.ResetAutomationCursors(ctx, "automation-id", "project_logs:project-id", "0")
 			if !errors.Is(err, context.Canceled) || requests.Load() != wantRequests {
 				t.Fatalf("want cancellation after %d requests; got requests=%d error=%v", wantRequests, requests.Load(), err)
+			}
+		})
+	}
+}
+
+func TestUpsertAutomationObjectCursor(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		wantErr    bool
+	}{
+		{name: "success", body: `{"success":true,"automation_id":"automation-id"}`},
+		{name: "false success", body: `{"success":false}`, wantErr: true},
+		{name: "malformed", body: `{"success":true`, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				if r.Method != http.MethodPost || r.URL.Path != "/brainstore/automation/upsert-object-cursor" {
+					t.Errorf("request = %s %s", r.Method, r.URL)
+				}
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Errorf("decoding request: %v", err)
+				}
+				// Never send insert_if_missing or config: they change the server's mode.
+				want := map[string]any{"automation_id": "automation-id", "object_id": "project_experiments:project-id"}
+				if !reflect.DeepEqual(payload, want) {
+					t.Errorf("payload = %#v, want %#v", payload, want)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
+			c, err := NewClient(server.URL, "fixture", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = c.UpsertAutomationObjectCursor(context.Background(), "automation-id", "project_experiments:project-id")
+			if requests.Load() != 1 {
+				t.Fatalf("requests = %d, want 1", requests.Load())
+			}
+			if tc.wantErr != (err != nil) || (err != nil && !IsUncertainWriteError(err)) {
+				t.Fatalf("wantErr=%t (uncertain), got %v", tc.wantErr, err)
 			}
 		})
 	}

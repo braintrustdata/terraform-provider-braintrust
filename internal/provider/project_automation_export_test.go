@@ -29,8 +29,9 @@ type exportAutomationAPI struct {
 	t                         *testing.T
 	object                    map[string]json.RawMessage
 	calls                     []string
-	resets                    []map[string]string
+	resets, upserts           []map[string]string
 	createStatus, resetStatus int
+	upsertStatus              int
 	readStatus                int
 	existing                  bool
 }
@@ -92,6 +93,19 @@ func (a *exportAutomationAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		}
 		fmt.Fprintf(w, `{"success":true,"automation_id":%q}`, exportAutomationID)
 		return
+	case r.Method == http.MethodPost && r.URL.Path == "/brainstore/automation/upsert-object-cursor":
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			a.t.Error(err)
+		}
+		a.upserts = append(a.upserts, body)
+		if a.upsertStatus != 0 {
+			w.WriteHeader(a.upsertStatus)
+			fmt.Fprint(w, `{"error":"object cursor rejected"}`)
+			return
+		}
+		fmt.Fprintf(w, `{"success":true,"automation_id":%q}`, exportAutomationID)
+		return
 	case r.Method == http.MethodDelete && r.URL.Path == "/v1/project_automation/"+exportAutomationID:
 		a.object = nil
 		w.WriteHeader(http.StatusNoContent)
@@ -109,7 +123,7 @@ func (a *exportAutomationAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 func exportAutomationPlan(cursor types.String, exportType string) projectAutomationModel {
 	config := &exportConfigModel{
 		ExportType: types.StringValue(exportType), ExportPath: types.StringValue("s3://test-bucket/export"),
-		Format: types.StringValue("jsonl"), IntervalSeconds: types.Int64Value(3600), StartXactID: cursor,
+		Format: types.StringValue("jsonl"), IntervalSeconds: types.Int64Value(3600),
 		AWSIAMCredentials: &awsIAMCredentialsModel{
 			RoleARN: types.StringValue("arn:aws:iam::000000000000:role/export"), ExternalID: types.StringValue("fixture"),
 		},
@@ -118,7 +132,7 @@ func exportAutomationPlan(cursor types.String, exportType string) projectAutomat
 		config.BtqlQuery = types.StringValue("select: * from: project_logs('" + exportProjectID + "')")
 	}
 	return projectAutomationModel{
-		ProjectID: types.StringValue(exportProjectID), Name: types.StringValue("export"), ExportConfig: config,
+		ProjectID: types.StringValue(exportProjectID), Name: types.StringValue("export"), ExportConfig: config, StartXactID: cursor,
 	}
 }
 
@@ -169,7 +183,7 @@ func TestProjectAutomationExportCursorLifecycle(t *testing.T) {
 					if diags := state.Get(ctx, &model); diags.HasError() {
 						t.Fatal(diags)
 					}
-					if model.ID.ValueString() != exportAutomationID || model.ExportConfig == nil || !model.ExportConfig.StartXactID.Equal(want) {
+					if model.ID.ValueString() != exportAutomationID || model.ExportConfig == nil || !model.StartXactID.Equal(want) {
 						t.Fatalf("state lost the automation ID or starting cursor: %+v", model)
 					}
 					return model
@@ -257,10 +271,10 @@ func TestProjectAutomationExportCursorFailure(t *testing.T) {
 			if diags := resp.State.Get(ctx, &state); diags.HasError() {
 				t.Fatal(diags)
 			}
-			if state.ID.ValueString() != exportAutomationID || state.ExportConfig.StartXactID.ValueString() != "0" {
+			if state.ID.ValueString() != exportAutomationID || state.StartXactID.ValueString() != "0" {
 				t.Fatalf("failed initialization lost its state: %+v", state)
 			}
-			if tc.reset != 0 && !strings.Contains(resp.Diagnostics[0].Detail(), "inspect its export progress") {
+			if tc.reset != 0 && !strings.Contains(resp.Diagnostics[0].Detail(), "inspect its progress") {
 				t.Fatal("initialization failure omitted recovery guidance")
 			}
 			var deleted resource.DeleteResponse
@@ -276,7 +290,7 @@ func TestProjectAutomationExportCursorValidation(t *testing.T) {
 	ctx := context.Background()
 	var s resource.SchemaResponse
 	(&projectAutomationResource{}).Schema(ctx, resource.SchemaRequest{}, &s)
-	attr := s.Schema.Attributes["export_config"].(schema.SingleNestedAttribute).Attributes["start_xact_id"].(schema.StringAttribute)
+	attr := s.Schema.Attributes["start_xact_id"].(schema.StringAttribute)
 	for _, tc := range []struct {
 		value types.String
 		valid bool
@@ -292,7 +306,7 @@ func TestProjectAutomationExportCursorValidation(t *testing.T) {
 		t.Run(tc.value.String(), func(t *testing.T) {
 			var resp validator.StringResponse
 			for _, v := range attr.Validators {
-				v.ValidateString(ctx, validator.StringRequest{Path: path.Root("export_config").AtName("start_xact_id"), ConfigValue: tc.value}, &resp)
+				v.ValidateString(ctx, validator.StringRequest{Path: path.Root("start_xact_id"), ConfigValue: tc.value}, &resp)
 			}
 			if resp.Diagnostics.HasError() == tc.valid {
 				t.Fatalf("valid = %t, diagnostics: %v", tc.valid, resp.Diagnostics)
@@ -314,35 +328,35 @@ provider "braintrust" {
 resource "braintrust_project_automation" "export" {
   project_id = %q
   name = "export"
+  %s
   export_config = {
     export_type = "log_spans"
     export_path = "s3://test-bucket/export"
     format = "jsonl"
     interval_seconds = %d
-    %s
     aws_iam_credentials = {
       role_arn = "arn:aws:iam::000000000000:role/export"
       external_id = "fixture"
     }
   }
 }
-`, server.URL, exportProjectID, interval, cursor)
+`, server.URL, exportProjectID, cursor, interval)
 	}
 	const address = "braintrust_project_automation.export"
 	resourcetest.UnitTest(t, resourcetest.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resourcetest.TestStep{
-			{Config: config(`start_xact_id = "0"`, 3600), Check: resourcetest.TestCheckResourceAttr(address, "export_config.start_xact_id", "0")},
+			{Config: config(`start_xact_id = "0"`, 3600), Check: resourcetest.TestCheckResourceAttr(address, "start_xact_id", "0")},
 			{Config: config(`start_xact_id = "0"`, 7200), ConfigPlanChecks: resourcetest.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionUpdate)},
 			}},
-			{ResourceName: address, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"export_config.start_xact_id"}},
+			{ResourceName: address, ImportState: true, ImportStateVerify: true, ImportStateVerifyIgnore: []string{"start_xact_id"}},
 			{Config: config(`start_xact_id = "9007199254740993"`, 7200), ConfigPlanChecks: resourcetest.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionDestroyBeforeCreate)},
-			}, Check: resourcetest.TestCheckResourceAttr(address, "export_config.start_xact_id", "9007199254740993")},
+			}, Check: resourcetest.TestCheckResourceAttr(address, "start_xact_id", "9007199254740993")},
 			{Config: config("", 7200), ConfigPlanChecks: resourcetest.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionDestroyBeforeCreate)},
-			}, Check: resourcetest.TestCheckNoResourceAttr(address, "export_config.start_xact_id")},
+			}, Check: resourcetest.TestCheckNoResourceAttr(address, "start_xact_id")},
 			{Config: config(`start_xact_id = "0"`, 7200), ConfigPlanChecks: resourcetest.ConfigPlanChecks{
 				PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(address, plancheck.ResourceActionDestroyBeforeCreate)},
 			}},

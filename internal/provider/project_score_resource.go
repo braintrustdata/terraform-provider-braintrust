@@ -211,7 +211,7 @@ func (r *projectScoreResource) Create(ctx context.Context, req resource.CreateRe
 	}
 
 	if !plan.StartXactID.IsNull() {
-		if err := r.client.ResetAutomationCursors(ctx, created.Value.Id.String(), plan.ProjectID.ValueString(), plan.StartXactID.ValueString()); err != nil {
+		if err := r.client.ResetAutomationCursors(ctx, created.Value.Id.String(), "project_logs:"+plan.ProjectID.ValueString(), plan.StartXactID.ValueString()); err != nil {
 			mapProjectScoreToModel(created, &plan)
 			resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 			resp.Diagnostics.AddError("Error Initializing Online Scoring Cursor",
