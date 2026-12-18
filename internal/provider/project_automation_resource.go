@@ -198,7 +198,7 @@ func (r *projectAutomationResource) Schema(_ context.Context, _ resource.SchemaR
 							"Applied only during creation; changing this value replaces the automation and may re-export data. " +
 							"Import leaves this unset because the original starting position cannot be recovered.",
 						Validators: []validator.String{
-							exportStartXactIDValidator{},
+							startXactIDValidator{},
 						},
 						PlanModifiers: []planmodifier.String{
 							stringplanmodifier.RequiresReplace(),

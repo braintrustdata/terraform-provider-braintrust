@@ -139,6 +139,8 @@ func (a *fakeAPI) handle(r *http.Request) (int, any) {
 		return a.get("/v1/project_group", path, "Project group does not exist")
 	case strings.HasPrefix(path, "/v1/project_automation/"):
 		return a.get("/v1/project_automation", path, "Project automation does not exist")
+	case strings.HasPrefix(path, "/v1/project_score/"):
+		return a.get("/v1/project_score", path, "Project score does not exist")
 	case strings.HasPrefix(path, "/v1/group/"):
 		return a.get("/v1/group", path, "Group does not exist")
 	}
