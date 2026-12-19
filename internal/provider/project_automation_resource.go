@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/oapi-codegen/nullable"
 )
@@ -24,6 +25,7 @@ var (
 	_ resource.Resource                = &projectAutomationResource{}
 	_ resource.ResourceWithConfigure   = &projectAutomationResource{}
 	_ resource.ResourceWithImportState = &projectAutomationResource{}
+	_ resource.ResourceWithModifyPlan  = &projectAutomationResource{}
 )
 
 // NewProjectAutomationResource returns a new project automation resource.
@@ -106,8 +108,10 @@ func (r *projectAutomationResource) Schema(_ context.Context, _ resource.SchemaR
 			"user_id": computedStringAttribute("The user who created this automation."),
 			"created": computedStringAttribute("Date of creation."),
 			"config_json": schema.StringAttribute{
-				Optional:    true,
-				Description: "Raw project automation config JSON. Use for API event types without a structured config attribute, such as topic. Mutually exclusive with all structured config attributes.",
+				Optional: true,
+				Description: "Raw project automation config JSON. Use for API event types without a structured config attribute, such as topic. Mutually exclusive with all structured config attributes. " +
+					"Keys left out are not reported as drift, so defaults Braintrust fills in for them are ignored. " +
+					"Changing config_json replaces the whole config, resetting keys it leaves out.",
 				Validators: []validator.String{
 					stringvalidator.ExactlyOneOf(
 						path.MatchRoot("logs_config"),
@@ -115,6 +119,24 @@ func (r *projectAutomationResource) Schema(_ context.Context, _ resource.SchemaR
 						path.MatchRoot("retention_config"),
 						path.MatchRoot("environment_update_config"),
 					),
+				},
+			},
+
+			"start_xact_id": schema.StringAttribute{
+				Optional: true,
+				Description: "Opt in to processing historical data from this transaction ID, as a non-negative decimal string. " +
+					"Set to \"0\" to process all available history. Omit to process only data written after creation. " +
+					"Supported for Brainstore-backed btql_export (`export_config`), topic, and Patterns automations " +
+					"(the latter two via `config_json`). Topics must use the project_logs or project_experiments data_scope, " +
+					"and Patterns must have classification enabled (patterns.classification.daily_target_usd > 0). " +
+					"Applied only during creation; refresh, import, and ordinary updates never rewind processing. " +
+					"Changing this value replaces the automation with a new ID and may re-export data or run paid " +
+					"classification again. Import leaves this unset because the original starting position cannot be recovered.",
+				Validators: []validator.String{
+					startXactIDValidator{},
+				},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
 				},
 			},
 
@@ -252,6 +274,63 @@ func (r *projectAutomationResource) Schema(_ context.Context, _ resource.SchemaR
 	}
 }
 
+// ModifyPlan checks backfill support only when an automation will be created,
+// so a remembered starting cursor never blocks later changes to its config.
+// It reads attributes individually: config blocks may be unknown until apply,
+// and the model's nested structs cannot hold unknown values.
+func (r *projectAutomationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var startXactID, projectID types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("start_xact_id"), &startXactID)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("project_id"), &projectID)...)
+	if resp.Diagnostics.HasError() || startXactID.IsNull() || startXactID.IsUnknown() {
+		return
+	}
+	if !req.State.Raw.IsNull() {
+		var stateStartXactID, stateProjectID types.String
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("start_xact_id"), &stateStartXactID)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("project_id"), &stateProjectID)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		// These are the only attributes that replace the automation.
+		if startXactID.Equal(stateStartXactID) && projectID.Equal(stateProjectID) {
+			return
+		}
+	}
+
+	// Config computed during apply is validated by Create once it is known.
+	var attrs map[string]tftypes.Value
+	if err := req.Plan.Raw.As(&attrs); err != nil {
+		return
+	}
+	for _, name := range automationConfigAttributes {
+		if !attrs[name].IsFullyKnown() {
+			return
+		}
+	}
+	var plan projectAutomationModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	configJSON, err := buildConfigJSON(&plan)
+	if err != nil {
+		// Create reports config errors with full context.
+		return
+	}
+	if _, err := automationBackfillFor(projectID.ValueString(), configJSON); err != nil {
+		resp.Diagnostics.AddAttributeError(path.Root("start_xact_id"), "Invalid Automation Backfill", err.Error())
+	}
+}
+
+// automationConfigAttributes are the mutually exclusive config attributes.
+var automationConfigAttributes = []string{
+	"config_json", "logs_config", "export_config", "retention_config", "environment_update_config",
+}
+
 func (r *projectAutomationResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
 	r.client = clientFromProviderData(req.ProviderData, &resp.Diagnostics)
 }
@@ -274,6 +353,16 @@ func (r *projectAutomationResource) Create(ctx context.Context, req resource.Cre
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid Config", err.Error())
 		return
+	}
+
+	var backfill *automationBackfill
+	if !plan.StartXactID.IsNull() {
+		target, err := automationBackfillFor(plan.ProjectID.ValueString(), configJSON)
+		if err != nil {
+			resp.Diagnostics.AddAttributeError(path.Root("start_xact_id"), "Invalid Automation Backfill", err.Error())
+			return
+		}
+		backfill = &target
 	}
 
 	projectID, err := parseUUID(plan.ProjectID, "project_id")
@@ -311,6 +400,19 @@ func (r *projectAutomationResource) Create(ctx context.Context, req resource.Cre
 		return
 	}
 
+	if backfill != nil {
+		if err := r.startAutomationBackfill(ctx, created.Value.Id.String(), *backfill, plan.StartXactID.ValueString()); err != nil {
+			// Keep the created ID even when initialization may have committed.
+			// Terraform can then replace the failed creation without orphaning it.
+			mapProjectAutomationToModel(ctx, created, &plan)
+			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+			resp.Diagnostics.AddError("Error Initializing Automation Cursor",
+				"Automation was created (ID: "+created.Value.Id.String()+") but its starting cursor could not be confirmed: "+err.Error()+
+					". The automation remains tracked in Terraform state; inspect its progress before retrying, as historical data may already have been exported or processed.")
+			return
+		}
+	}
+
 	// Read back to ensure state is consistent.
 	automation, err := getProjectAutomation(ctx, r.client, created.Value.Id.String())
 	if err != nil {
@@ -322,6 +424,16 @@ func (r *projectAutomationResource) Create(ctx context.Context, req resource.Cre
 
 	mapProjectAutomationToModel(ctx, automation, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// startAutomationBackfill rewinds a newly created automation to startXactID.
+func (r *projectAutomationResource) startAutomationBackfill(ctx context.Context, automationID string, backfill automationBackfill, startXactID string) error {
+	if backfill.seedObjectCursor {
+		if err := r.client.UpsertAutomationObjectCursor(ctx, automationID, backfill.objectID); err != nil {
+			return err
+		}
+	}
+	return r.client.ResetAutomationCursors(ctx, automationID, backfill.objectID, startXactID)
 }
 
 func (r *projectAutomationResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -372,6 +484,12 @@ func (r *projectAutomationResource) Update(ctx context.Context, req resource.Upd
 	updateReq := openapi.PatchProjectAutomation{
 		Name:        nullable.NewNullableWithValue(name),
 		Description: tfStringToNullable(plan.Description),
+	}
+	// PATCH replaces the whole config. Leave it out when the managed config is
+	// unchanged, so updates such as renames keep remote values of keys the
+	// configuration omits.
+	if stateConfig, err := buildConfigJSON(&state); err == nil && jsonEquivalent(configJSON, stateConfig) {
+		configJSON = nil
 	}
 	body, err := client.JSONBody(updateReq, map[string]json.RawMessage{"config": configJSON})
 	if err != nil {

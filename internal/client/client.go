@@ -53,6 +53,7 @@ type Client struct {
 	API *openapi.ClientWithResponses
 
 	baseURL string
+	doer    *doer
 }
 
 // ClientOption configures the HTTP client before it is used.
@@ -84,15 +85,16 @@ func NewClient(baseURL, apiKey, userAgent string, options ...ClientOption) (*Cli
 		option(httpClient)
 	}
 
-	api, err := openapi.NewClientWithResponses(baseURL, openapi.WithHTTPClient(&doer{
+	transport := &doer{
 		httpClient: httpClient,
 		apiKey:     apiKey,
 		userAgent:  userAgent,
-	}))
+	}
+	api, err := openapi.NewClientWithResponses(baseURL, openapi.WithHTTPClient(transport))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Braintrust API client: %w", err)
 	}
-	return &Client{API: api, baseURL: baseURL}, nil
+	return &Client{API: api, baseURL: baseURL, doer: transport}, nil
 }
 
 // APIError represents an error returned by the Braintrust API.

@@ -61,6 +61,7 @@ resource "braintrust_project_score" "quality" {
 - `categories_json` (String) JSON-encoded score categories, weights, or included score names, depending on score_type. A JSON null is sent to the API, which may reject it for score types requiring categories.
 - `config_json` (String) JSON-encoded score configuration (for example multi_select, visibility, online, condition, and object_types). Braintrust does not clear this field on PATCH; replace the score to remove an existing configuration.
 - `description` (String) Textual description of the project score.
+- `start_xact_id` (String) Opt in to historical online scoring from this transaction ID, as a non-negative decimal string. Set to "0" to process all available history. Omit to leave historical processing disabled by the provider. Requires Brainstore-backed scoring, score_type = "online", and config_json.online.status = "active" at creation. Applied only during creation; refresh, import, and ordinary updates never rewind scoring. Changing this value replaces the score with a new ID and can run paid evaluators again. Import leaves this unset because the original starting position cannot be recovered.
 
 ### Read-Only
 
