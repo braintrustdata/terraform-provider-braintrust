@@ -23,6 +23,61 @@ func jsonState(remote json.RawMessage, existing types.String) types.String {
 	return jsonRawToTFString(remote)
 }
 
+// jsonSubsetState is jsonState for fields where the API fills in defaults for
+// keys the user left out. It keeps existing when every value in it appears in
+// remote: objects may gain keys, but nothing the user set may change or go
+// missing. Keys the user never set are unmanaged and not reported as drift.
+func jsonSubsetState(remote json.RawMessage, existing types.String) types.String {
+	if !existing.IsNull() && !existing.IsUnknown() && len(remote) > 0 {
+		planned, plannedErr := decodeJSONValue([]byte(existing.ValueString()))
+		actual, actualErr := decodeJSONValue(remote)
+		if plannedErr == nil && actualErr == nil && jsonValueContains(actual, planned) {
+			return existing
+		}
+	}
+	return jsonRawToTFString(remote)
+}
+
+// jsonEquivalent reports whether two JSON documents decode to equal values.
+func jsonEquivalent(a, b json.RawMessage) bool {
+	left, leftErr := decodeJSONValue(a)
+	right, rightErr := decodeJSONValue(b)
+	return leftErr == nil && rightErr == nil && jsonValuesEqual(left, right)
+}
+
+// jsonValueContains reports whether actual matches expected, allowing objects
+// in actual (at any depth, including inside arrays) to have extra keys.
+// Arrays must have the same length, compared element by element.
+func jsonValueContains(actual, expected any) bool {
+	switch expected := expected.(type) {
+	case map[string]any:
+		other, ok := actual.(map[string]any)
+		if !ok {
+			return false
+		}
+		for key, value := range expected {
+			got, exists := other[key]
+			if !exists || !jsonValueContains(got, value) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		other, ok := actual.([]any)
+		if !ok || len(expected) != len(other) {
+			return false
+		}
+		for i, value := range expected {
+			if !jsonValueContains(other[i], value) {
+				return false
+			}
+		}
+		return true
+	default:
+		return jsonValuesEqual(expected, actual)
+	}
+}
+
 func jsonRawToTFString(raw json.RawMessage) types.String {
 	if len(raw) == 0 {
 		return types.StringNull()

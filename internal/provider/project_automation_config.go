@@ -248,7 +248,9 @@ func parseConfigToModel(raw json.RawMessage, model *projectAutomationModel) erro
 		if err := json.Unmarshal(raw, &config); err != nil || config == nil || disc.EventType == "" {
 			return fmt.Errorf("automation config must be a JSON object with event_type")
 		}
-		model.ConfigJSON = jsonState(raw, model.ConfigJSON)
+		// Braintrust fills in defaults (such as topic rerun_seconds), so the
+		// returned config may have keys the user never set.
+		model.ConfigJSON = jsonSubsetState(raw, model.ConfigJSON)
 		return nil
 	}
 	model.ConfigJSON = types.StringNull()

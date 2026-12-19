@@ -149,9 +149,6 @@ resource "braintrust_project_automation" "topics" {
     sampling_rate       = 0.25
     facet_functions     = [{ type = "function", id = braintrust_function.product_area.id }]
     topic_map_functions = []
-    # Braintrust fills these in when omitted, so set them to avoid a diff.
-    rerun_seconds       = 86400
-    backfill_time_range = "259200s"
   })
 }
 

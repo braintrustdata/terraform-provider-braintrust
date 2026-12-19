@@ -57,3 +57,34 @@ func TestJSONValuesEqualHugeExponentIsFast(t *testing.T) {
 		t.Fatalf("comparison took %s", elapsed)
 	}
 }
+
+func TestJSONSubsetState(t *testing.T) {
+	const existing = `{"event_type":"topic","facet_functions":[{"type":"function","id":"f"}],"sampling_rate":0.25}`
+	for _, tc := range []struct {
+		name, remote string
+		keep         bool
+	}{
+		{name: "identical", remote: existing, keep: true},
+		{name: "reordered", remote: `{"sampling_rate":0.25,"facet_functions":[{"id":"f","type":"function"}],"event_type":"topic"}`, keep: true},
+		{name: "top-level defaults", remote: `{"event_type":"topic","facet_functions":[{"type":"function","id":"f"}],"sampling_rate":0.25,"rerun_seconds":86400,"backfill_time_range":"259200s"}`, keep: true},
+		{name: "defaults inside array element", remote: `{"event_type":"topic","facet_functions":[{"type":"function","id":"f","version":"1"}],"sampling_rate":0.25}`, keep: true},
+		{name: "equivalent number", remote: `{"event_type":"topic","facet_functions":[{"type":"function","id":"f"}],"sampling_rate":2.5e-1}`, keep: true},
+		{name: "changed value", remote: `{"event_type":"topic","facet_functions":[{"type":"function","id":"f"}],"sampling_rate":0.5}`},
+		{name: "missing key", remote: `{"event_type":"topic","facet_functions":[{"type":"function","id":"f"}]}`},
+		{name: "extra array element", remote: `{"event_type":"topic","facet_functions":[{"type":"function","id":"f"},{"type":"function","id":"g"}],"sampling_rate":0.25}`},
+		{name: "changed type", remote: `{"event_type":"topic","facet_functions":{},"sampling_rate":0.25}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := jsonSubsetState(json.RawMessage(tc.remote), types.StringValue(existing))
+			if kept := got.ValueString() == existing; kept != tc.keep {
+				t.Fatalf("kept = %t, want %t (got %s)", kept, tc.keep, got)
+			}
+			if !tc.keep && got.Equal(types.StringValue(existing)) {
+				t.Fatal("drift was hidden")
+			}
+		})
+	}
+	if got := jsonSubsetState(json.RawMessage(`{"a":1}`), types.StringNull()); got.ValueString() != `{"a":1}` {
+		t.Fatalf("import must store the remote value, got %s", got)
+	}
+}

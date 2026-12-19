@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"regexp"
@@ -15,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	resourcetest "github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 const (
@@ -306,4 +308,85 @@ resource "braintrust_project_automation" "export" {
 			})
 		})
 	}
+}
+
+// Braintrust fills in topic defaults the user left out. Applying must not
+// report an inconsistent result, and refreshes must not show drift, while a
+// real change to a configured key still does.
+func TestProjectAutomationConfigJSONServerDefaults(t *testing.T) {
+	api := &exportAutomationAPI{t: t, configDefaults: map[string]json.RawMessage{
+		"rerun_seconds": json.RawMessage(`86400`), "backfill_time_range": json.RawMessage(`"259200s"`),
+	}}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	config := func(name string, samplingRate float64) string {
+		return fmt.Sprintf(`
+provider "braintrust" {
+  api_key = "fixture"
+  api_url = %q
+}
+resource "braintrust_project_automation" "topics" {
+  project_id  = %q
+  name        = %q
+  config_json = jsonencode({
+    event_type          = "topic"
+    sampling_rate       = %v
+    facet_functions     = []
+    topic_map_functions = []
+  })
+}
+`, server.URL, exportProjectID, name, samplingRate)
+	}
+	storedConfig := func() map[string]json.RawMessage {
+		var stored map[string]json.RawMessage
+		if err := json.Unmarshal(api.object["config"], &stored); err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	editStored := func(key, value string) {
+		stored := storedConfig()
+		stored[key] = json.RawMessage(value)
+		api.object["config"], _ = json.Marshal(stored)
+	}
+	expectUpdate := resourcetest.ConfigPlanChecks{
+		PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("braintrust_project_automation.topics", plancheck.ResourceActionUpdate)},
+	}
+	resourcetest.UnitTest(t, resourcetest.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resourcetest.TestStep{
+			// Server defaults neither break apply nor show as drift.
+			{Config: config("topics", 0.25)},
+			// A remote edit to an omitted key is not drift, and a rename keeps it.
+			{
+				PreConfig:        func() { editStored("rerun_seconds", "3600") },
+				Config:           config("renamed", 0.25),
+				ConfigPlanChecks: expectUpdate,
+				Check: func(*terraform.State) error {
+					if got := string(storedConfig()["rerun_seconds"]); got != "3600" {
+						return fmt.Errorf("rename reset an omitted key: rerun_seconds = %s", got)
+					}
+					if len(api.patchedConfig) != 1 || api.patchedConfig[0] {
+						return fmt.Errorf("rename sent config: %v", api.patchedConfig)
+					}
+					return nil
+				},
+			},
+			// A remote change to a configured key is drift and is restored.
+			{
+				PreConfig:        func() { editStored("sampling_rate", "0.5") },
+				Config:           config("renamed", 0.25),
+				ConfigPlanChecks: expectUpdate,
+				Check: func(*terraform.State) error {
+					if got := string(storedConfig()["sampling_rate"]); got != "0.25" {
+						return fmt.Errorf("drift was not restored: sampling_rate = %s", got)
+					}
+					if len(api.patchedConfig) != 2 || !api.patchedConfig[1] {
+						return fmt.Errorf("config change did not send config: %v", api.patchedConfig)
+					}
+					return nil
+				},
+			},
+		},
+	})
 }

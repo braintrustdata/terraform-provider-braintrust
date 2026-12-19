@@ -32,8 +32,13 @@ type exportAutomationAPI struct {
 	resets, upserts           []map[string]string
 	createStatus, resetStatus int
 	upsertStatus              int
-	readStatus                int
-	existing                  bool
+	// configDefaults are added to stored configs that omit them, as Braintrust
+	// does for topic automations.
+	configDefaults map[string]json.RawMessage
+	// patchedConfig records, per PATCH, whether it sent config.
+	patchedConfig []bool
+	readStatus    int
+	existing      bool
 }
 
 func (a *exportAutomationAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -53,12 +58,38 @@ func (a *exportAutomationAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		_, hasConfig := body["config"]
+		if r.Method == http.MethodPatch {
+			a.patchedConfig = append(a.patchedConfig, hasConfig)
+		}
+		if !hasConfig {
+			if r.Method == http.MethodPost {
+				a.t.Error("creation omitted config")
+			}
+			// PATCH keeps the stored config.
+			for key, value := range body {
+				a.object[key] = value
+			}
+			break
+		}
 		var config map[string]json.RawMessage
 		if err := json.Unmarshal(body["config"], &config); err != nil {
 			a.t.Error(err)
 		}
 		if _, ok := config["start_xact_id"]; ok {
 			a.t.Error("creation-only cursor leaked into automation config")
+		}
+		if len(a.configDefaults) > 0 {
+			for key, value := range a.configDefaults {
+				if _, ok := config[key]; !ok {
+					config[key] = value
+				}
+			}
+			withDefaults, err := json.Marshal(config)
+			if err != nil {
+				a.t.Error(err)
+			}
+			body["config"] = withDefaults
 		}
 		if a.object == nil {
 			a.object = make(map[string]json.RawMessage)

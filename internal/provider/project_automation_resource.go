@@ -108,8 +108,10 @@ func (r *projectAutomationResource) Schema(_ context.Context, _ resource.SchemaR
 			"user_id": computedStringAttribute("The user who created this automation."),
 			"created": computedStringAttribute("Date of creation."),
 			"config_json": schema.StringAttribute{
-				Optional:    true,
-				Description: "Raw project automation config JSON. Use for API event types without a structured config attribute, such as topic. Mutually exclusive with all structured config attributes.",
+				Optional: true,
+				Description: "Raw project automation config JSON. Use for API event types without a structured config attribute, such as topic. Mutually exclusive with all structured config attributes. " +
+					"Keys left out are not reported as drift, so defaults Braintrust fills in for them are ignored. " +
+					"Changing config_json replaces the whole config, resetting keys it leaves out.",
 				Validators: []validator.String{
 					stringvalidator.ExactlyOneOf(
 						path.MatchRoot("logs_config"),
@@ -482,6 +484,12 @@ func (r *projectAutomationResource) Update(ctx context.Context, req resource.Upd
 	updateReq := openapi.PatchProjectAutomation{
 		Name:        nullable.NewNullableWithValue(name),
 		Description: tfStringToNullable(plan.Description),
+	}
+	// PATCH replaces the whole config. Leave it out when the managed config is
+	// unchanged, so updates such as renames keep remote values of keys the
+	// configuration omits.
+	if stateConfig, err := buildConfigJSON(&state); err == nil && jsonEquivalent(configJSON, stateConfig) {
+		configJSON = nil
 	}
 	body, err := client.JSONBody(updateReq, map[string]json.RawMessage{"config": configJSON})
 	if err != nil {
