@@ -19,6 +19,11 @@ var scenarios = []scenario{
 		r.failIfNot(r.has("export_config") && r.has("aws_iam_credentials") &&
 			r.matches(`external_id\s*=\s*"fixture-external-id"`) &&
 			r.matches(`btql_query\s*=\s*"SELECT \* FROM project_logs"`), "required S3 export fields omitted")
+		r.failIf(r.has("start_xact_id"), "existing export was given a new starting cursor")
+	}},
+	{name: "export_automation_import", command: "genimport", types: "braintrust_project_automation", plan: true, setup: setupExportAutomation, check: func(r *result) {
+		r.failIf(r.has("start_xact_id"), "import inferred a creation-only export cursor")
+		r.failIfNot(strings.Contains(r.tfStdout, "Plan: 1 to import, 0 to add, 0 to change, 0 to destroy."), "export automation import would change the existing configuration")
 	}},
 	{name: "unknown_automation_config", command: "generate", types: "braintrust_project,braintrust_project_automation", setup: func(a *fakeAPI) {
 		a.fixtures["/v1/project_automation"][0]["config"] = obj{"event_type": "future_event", "new_setting": true}
@@ -43,6 +48,14 @@ var scenarios = []scenario{
 	}},
 	{name: "score_definition", command: "generate", types: "braintrust_project,braintrust_project_score", check: func(r *result) {
 		r.failIfNot(r.has("categories_json") && r.has("config_json"), "score definition fields omitted")
+	}},
+	{name: "online_score_definition", command: "generate", types: "braintrust_project_score", setup: setupOnlineScore, check: func(r *result) {
+		r.failIfNot(r.matches(`score_type\s*=\s*"online"`) && r.has("config_json"), "online scoring rule omitted")
+		r.failIf(r.has("start_xact_id"), "generated online rule opted into historical scoring")
+	}},
+	{name: "online_score_import", command: "genimport", types: "braintrust_project_score", plan: true, setup: setupOnlineScore, check: func(r *result) {
+		r.failIf(r.has("start_xact_id"), "import inferred a creation-only scoring cursor")
+		r.failIfNot(strings.Contains(r.tfStdout, "Plan: 1 to import, 0 to add, 0 to change, 0 to destroy."), "online scoring import would change the existing rule")
 	}},
 	{name: "view_definition", command: "generate", types: "braintrust_project,braintrust_view", check: func(r *result) {
 		r.failIfNot(r.has("custom_charts") && r.has("view_data_json") && r.matches(`object_id\s*=\s*braintrust_project\.`) &&
@@ -221,6 +234,16 @@ func setupExportAutomation(a *fakeAPI) {
 			"export_definition": obj{"type": "btql_query", "btql_query": "SELECT * FROM project_logs"},
 			"credentials":       obj{"role_arn": "arn:aws:iam::123456789012:role/fixture", "external_id": "fixture-external-id"},
 		},
+	}}
+}
+
+func setupOnlineScore(a *fakeAPI) {
+	score := a.fixtures["/v1/project_score"][0]
+	score["score_type"] = "online"
+	delete(score, "categories")
+	score["config"] = obj{"online": obj{
+		"status": "active", "sampling_rate": 1, "apply_to_root_span": true,
+		"scorers": []obj{{"type": "function", "id": "00000000-0000-4000-8000-000000000066"}},
 	}}
 }
 

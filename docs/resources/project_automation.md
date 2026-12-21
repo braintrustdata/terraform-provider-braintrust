@@ -96,12 +96,13 @@ resource "braintrust_project_automation" "env_notify" {
 
 ### Optional
 
-- `config_json` (String) Raw project automation config JSON. Use for API event types without a structured config attribute, such as topic. Mutually exclusive with all structured config attributes.
+- `config_json` (String) Raw project automation config JSON. Use for API event types without a structured config attribute, such as topic. Mutually exclusive with all structured config attributes. Keys left out are not reported as drift, so defaults Braintrust fills in for them are ignored. Changing config_json replaces the whole config, resetting keys it leaves out.
 - `description` (String) Textual description of the project automation.
 - `environment_update_config` (Attributes) Notify when an environment is updated. Exactly one of `webhook_action` or `slack_action` must be specified. (see [below for nested schema](#nestedatt--environment_update_config))
 - `export_config` (Attributes) Schedule periodic data exports to cloud storage (e.g. S3). (see [below for nested schema](#nestedatt--export_config))
 - `logs_config` (Attributes) Alert when log events match a BTQL filter. Exactly one of `webhook_action` or `slack_action` must be specified. (see [below for nested schema](#nestedatt--logs_config))
 - `retention_config` (Attributes) Set a data retention policy for the project. (see [below for nested schema](#nestedatt--retention_config))
+- `start_xact_id` (String) Opt in to processing historical data from this transaction ID, as a non-negative decimal string. Set to "0" to process all available history. Omit to process only data written after creation. Supported for Brainstore-backed btql_export (`export_config`), topic, and Patterns automations (the latter two via `config_json`). Topics must use the project_logs or project_experiments data_scope, and Patterns must have classification enabled (patterns.classification.daily_target_usd > 0). Applied only during creation; refresh, import, and ordinary updates never rewind processing. Changing this value replaces the automation with a new ID and may re-export data or run paid classification again. Import leaves this unset because the original starting position cannot be recovered.
 
 ### Read-Only
 

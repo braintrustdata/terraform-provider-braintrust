@@ -18,6 +18,7 @@ type projectScoreModel struct {
 	ScoreType      types.String `tfsdk:"score_type"`
 	CategoriesJSON types.String `tfsdk:"categories_json"`
 	ConfigJSON     types.String `tfsdk:"config_json"`
+	StartXactID    types.String `tfsdk:"start_xact_id"`
 	Created        types.String `tfsdk:"created"`
 }
 
