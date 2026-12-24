@@ -3,7 +3,7 @@ module github.com/braintrustdata/terraform-provider-braintrust
 go 1.26.9
 
 require (
-	github.com/braintrustdata/braintrust-sdk-go v0.24.0
+	github.com/braintrustdata/braintrust-sdk-go v0.26.0
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/go-version v1.9.0
 	github.com/hashicorp/hcl/v2 v2.26.0
@@ -16,7 +16,7 @@ require (
 	github.com/oapi-codegen/nullable v1.2.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/viper v1.21.0
-	github.com/zclconf/go-cty v1.20.0
+	github.com/zclconf/go-cty v1.20.1
 	golang.org/x/sync v0.25.0
 )
 
